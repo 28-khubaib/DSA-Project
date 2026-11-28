@@ -1,0 +1,375 @@
+=====================================================================
+ ULMS - COMMENTS AND EXPLANATION (separate from the source code)
+=====================================================================
+Notation used for complexity:
+  n = number of books, m = number of matching results, k = number of
+  waiting requests, V = categories (graph vertices), E = prerequisite
+  links (graph edges), L = length of the history text (characters),
+  D = number of distinct characters in the history text.
+
+Compile:  g++ main.cpp -o ulms
+Files:    Book.h  Search.h  RequestQueue.h  History.h  Graph.h
+          Sorting.h  Huffman.h  main.cpp
+
+=====================================================================
+ 1. Book.h   (Requirement 1: store book information)
+=====================================================================
+
+toLower(s)
+  Comment : Returns a lowercase copy of a string.
+  Why     : Makes title, author and category comparisons case-insensitive
+            ("cormen" matches "Cormen").
+  Time    : O(len).  Space: O(len).
+
+struct Book
+  Comment : One record: BookID, Title, Author, Year, Category.
+            Two extra fields support borrowing: "available" (true if on
+            the shelf) and "borrowedBy" (UserID of the current holder,
+            0 if nobody).
+
+class BookStore
+  Comment : Holds all books. Uses TWO structures together:
+              - vector<Book> books         : the actual records, in the
+                                             order they were added.
+              - unordered_map idIndex      : hash table, BookID -> position
+                                             in the vector.
+  Why     : The vector keeps data compact and easy to sort/display; the
+            hash table gives instant lookup by BookID.
+
+BookStore::addBook
+  Comment : Rejects duplicate BookIDs using the hash table, otherwise
+            appends the book and records its position.
+  Time    : O(1) average.  Space: O(1) per book.
+
+BookStore::findById
+  Comment : Returns a pointer to the book with this ID, or nullptr.
+            Hash lookup, no scanning.
+  Time    : O(1) average (O(n) worst case if every key collides).
+
+=====================================================================
+ 2. Search.h   (Requirement 2: Hashing and Binary Search)
+=====================================================================
+
+searchById
+  Comment : Search by BookID using hashing (calls findById).
+  Time    : O(1) average.
+
+buildSortedKeys
+  Comment : Builds a list of (lowercase title or author, book position)
+            pairs and sorts it. Binary search needs sorted data, and the
+            original book list is NOT sorted by title or author, so a
+            sorted key list is built first.
+  Time    : O(n log n).  Space: O(n).
+
+binarySearchField
+  Comment : Binary search on the sorted key list.
+            Steps: compare the middle key with the query; if equal,
+            remember the position and keep searching LEFT so the FIRST
+            match is found; if smaller go right; if larger go left.
+            After finding the first match, walk right to collect all
+            books with the same key (several books can share an author).
+  Time    : Search itself O(log n); building the key list O(n log n);
+            collecting results O(m).  Total per search: O(n log n + m).
+  Note    : If books are added rarely and searched often, the sorted
+            list could be cached, which would make each search O(log n).
+            It is rebuilt every time here to keep the code simple and
+            always correct.
+
+=====================================================================
+ 3. RequestQueue.h   (Requirement 3: FIFO queue)
+=====================================================================
+
+class RequestQueues
+  Comment : A hash map from BookID to a std::queue of waiting UserIDs.
+            Each book has its own First-In-First-Out line, so the user
+            who asked first is served first.
+
+enqueue
+  Comment : Adds a user to the back of the book's queue.
+  Time    : O(1).
+
+hasWaiting
+  Comment : True if at least one user is waiting for this book.
+  Time    : O(1).
+
+dequeue
+  Comment : Removes and returns the user at the front of the queue.
+            Called when a book is returned and someone is waiting.
+  Time    : O(1).
+
+size
+  Comment : Number of users waiting; used to show the queue position.
+  Time    : O(1).
+
+contains
+  Comment : Checks whether a user is already waiting. Copies the queue
+            and pops from the copy, because a std::queue cannot be
+            iterated directly. Prevents duplicate requests.
+  Time    : O(k).
+
+display
+  Comment : Prints the waiting users from front to back, using the same
+            copy-and-pop technique.
+  Time    : O(k).
+
+=====================================================================
+ 4. History.h   (Requirement 4: linked list)
+=====================================================================
+
+struct HistoryNode
+  Comment : One node of the singly linked list. Stores the step number,
+            the action (BORROW, QUEUED, RETURN, ISSUED), the UserID, the
+            BookID and a pointer to the next node.
+
+class History
+  Comment : Singly linked list with a head AND a tail pointer. The tail
+            pointer lets new records be added at the end instantly, so
+            the log stays in chronological order.
+            Copying is deleted (= delete) because a copy would share the
+            same nodes and cause a double delete.
+
+History::~History
+  Comment : Destructor walks the list and frees every node, so there is
+            no memory leak.
+  Time    : O(n).
+
+History::add
+  Comment : Creates a node and attaches it after the tail.
+  Time    : O(1).
+
+History::empty
+  Comment : True if the list has no nodes.  Time: O(1).
+
+History::display
+  Comment : Prints every record by walking from head to the end.
+  Time    : O(n).
+
+History::toText
+  Comment : Joins all records into one text string, one per line. This
+            string is what Huffman encodes.
+  Time    : O(L).
+
+=====================================================================
+ 5. Graph.h   (Requirement 5: graph, BFS and DFS)
+=====================================================================
+
+class CategoryGraph
+  Comment : Directed graph stored as an ADJACENCY LIST.
+              - names : category name for each vertex number
+              - adj   : adj[u] lists the categories that come AFTER u
+              - index : hash map from lowercase name to vertex number
+            An edge A -> B means "read A before B".
+  Why     : An adjacency list uses O(V + E) space, which is better than
+            an adjacency matrix (O(V^2)) when there are few links.
+
+hasCategory
+  Comment : Case-insensitive check that a category exists.  Time: O(1).
+
+addCategory
+  Comment : Adds a new vertex; refuses duplicates.  Time: O(1).
+
+addPrerequisite
+  Comment : Adds a directed edge from -> to. Rejects missing categories,
+            self-links and duplicate links (scans adj[from]).
+  Time    : O(degree of from).
+
+bfs
+  Comment : Breadth-First Search using a QUEUE. Marks the start visited,
+            then repeatedly removes the front vertex, records it, and
+            adds all its unvisited neighbours. Visits categories level
+            by level (nearest prerequisites first).
+  Time    : O(V + E).  Space: O(V).
+
+dfs  and  dfsVisit
+  Comment : Depth-First Search using RECURSION (the call stack acts as
+            the stack). Goes as deep as possible along one path before
+            backtracking. The visited array prevents infinite loops on
+            cycles.
+  Time    : O(V + E).  Space: O(V) for visited plus recursion depth.
+
+=====================================================================
+ 6. Sorting.h   (Requirement 6: QuickSort, MergeSort, HeapSort)
+=====================================================================
+All three sort a COPY of the book list, so the original order is kept.
+
+partitionByYear  and  quickSortByYear   (sort by Year)
+  Comment : QuickSort with the Lomuto partition scheme. The middle
+            element is swapped to the end and used as the pivot; this
+            avoids the worst case on already-sorted input. Everything
+            <= pivot is moved to the left, the pivot is placed in its
+            final position, and the two sides are sorted recursively.
+  Time    : Average O(n log n), worst case O(n^2).
+  Space   : O(log n) average recursion stack.
+  Stable  : No.
+
+mergeByTitle  and  mergeSortByTitle     (sort by Title)
+  Comment : MergeSort. Splits the list in half, sorts each half
+            recursively, then merges the two sorted halves using a
+            temporary list. Titles are compared in lowercase. The "<="
+            in the merge keeps equal titles in their original order.
+  Time    : O(n log n) in best, average and worst case.
+  Space   : O(n) for the temporary list.
+  Stable  : Yes.
+
+heapifyByAuthor  and  heapSortByAuthor  (sort by Author)
+  Comment : HeapSort. First builds a MAX-HEAP from the array (loop from
+            n/2 - 1 down to 0). Then repeatedly swaps the largest element
+            (root) with the last unsorted element, shrinks the heap by
+            one, and restores the heap property with heapify.
+  Time    : O(n log n) in all cases (building the heap is O(n)).
+  Space   : O(1) extra (in-place).
+  Stable  : No.
+
+=====================================================================
+ 7. Huffman.h   (Requirement 7: Huffman Coding)
+=====================================================================
+
+struct HuffNode
+  Comment : A tree node: a character (only meaningful in leaves), its
+            frequency, and left/right children.
+
+struct HuffCompare
+  Comment : Comparison rule that makes the priority_queue a MIN-HEAP on
+            frequency, so the smallest-frequency node comes out first.
+
+class Huffman
+  Comment : Holds the Huffman tree (root) and the code table
+            (character -> bit string).
+            Copying is deleted because the class owns heap memory.
+
+destroy
+  Comment : Recursively frees the whole tree.  Time: O(D).
+
+assignCodes
+  Comment : Walks the tree; going left appends '0', going right appends
+            '1'. When a leaf is reached the path becomes that
+            character's code. If the text has only ONE distinct
+            character, the tree is a single leaf and its code is set to
+            "0" so it is never empty.
+  Time    : O(D).
+
+encode  (the "Encode history" menu action)
+  Comment : Steps:
+            1. Count how often each character occurs.
+            2. Put one leaf per character into a min-heap.
+            3. Repeatedly take the two smallest nodes, merge them into a
+               parent whose weight is their sum, and push it back.
+            4. The last node left is the root of the Huffman tree.
+            5. Assign codes by walking the tree.
+            6. Replace each character of the text by its code.
+            Frequent characters get short codes, rare ones long codes.
+  Time    : O(L + D log D).  Space: O(D) for the tree and table, plus
+            the output bit string.
+  Note    : Bits are stored as a string of '0' and '1' characters so it
+            is easy to display. The compression ratio is computed by
+            counting bits: original = characters x 8, encoded = number
+            of bits in the string.
+
+decode  (the "Decode and verify" menu action)
+  Comment : Starts at the root and reads the bits one by one: '0' goes
+            left, '1' goes right. On reaching a leaf the character is
+            output and the walk restarts from the root. Works because no
+            code is a prefix of another code (prefix-free property).
+            The special one-character tree is handled separately.
+  Time    : O(number of bits).  Space: O(L) for the output.
+
+printCodes
+  Comment : Prints the code table. Newline and space are shown as "\n"
+            and "[space]" so they are visible.  Time: O(D).
+
+=====================================================================
+ 8. main.cpp   (Interface and input validation)
+=====================================================================
+
+struct Library
+  Comment : Bundles every data structure (books, queues, history, graph,
+            Huffman) plus the last encoded bits and the text they came
+            from. One object is created in main and passed by reference
+            to each menu function.
+
+trim / readLine
+  Comment : trim removes leading and trailing spaces. readLine uses
+            getline so titles and authors with spaces work, and refuses
+            empty input. If input ends (Ctrl+D / end of file), the
+            program exits cleanly.
+
+readInt / readPositive / readYear
+  Comment : Read a whole line, then convert with stoi. If the user types
+            letters or "12abc", it asks again instead of crashing.
+            readPositive requires a value > 0 (IDs); readYear requires
+            1000-2100.
+
+printBooks
+  Comment : Prints a formatted table with setw. The Status column shows
+            "Available" or "Borrowed by U<id>".  Time: O(n).
+
+printPath
+  Comment : Prints a BFS/DFS result as  A -> B -> C.
+
+bookMenu
+  Comment : Add a book (duplicate ID is rejected BEFORE asking for the
+            other fields) and display all books. When a book's category
+            is new, it is automatically added to the category graph.
+
+searchMenu
+  Comment : Option 1 uses hashing; options 2 and 3 use binary search.
+            Results are copied into a vector and shown with printBooks.
+
+borrowMenu
+  Comment : Borrow rules:
+              - book available      -> issue it, log BORROW
+              - book taken          -> add user to the FIFO queue,
+                                       log QUEUED
+              - user already holds it, or is already queued -> refuse
+            Return rules:
+              - only the current holder can return the book
+              - log RETURN; if someone is waiting, dequeue the first
+                user, issue the book to them and log ISSUED; otherwise
+                mark the book available.
+            Option 3 shows the request queue for a book.
+  Time    : O(1) average per borrow/return (O(k) when the duplicate-
+            request check scans the queue).
+
+historyMenu
+  Comment : 1 = show the linked list. 2 = convert the list to text,
+            Huffman-encode it, show the code table, original size,
+            encoded size and percentage saved (bit string is cut at 256
+            characters for display). 3 = decode the stored bits and
+            compare with the exact text that was encoded, printing
+            MATCH or MISMATCH. The text is saved at encode time, so the
+            check stays valid even if new history is added afterwards.
+
+graphMenu
+  Comment : Add categories, add prerequisite links, run BFS or DFS from
+            a chosen start category. Category names are case-insensitive.
+
+sortMenu
+  Comment : Copies the book list, sorts the copy with QuickSort (year),
+            MergeSort (title) or HeapSort (author), and displays it.
+
+main
+  Comment : Shows the main menu in a loop and dispatches to the
+            sub-menus with a switch. Choice 0 exits.
+
+=====================================================================
+ 9. SUMMARY TABLE: TIME AND SPACE COMPLEXITY OF MAJOR OPERATIONS
+=====================================================================
+Operation                    Structure / Algorithm      Time                 Space
+---------------------------  -------------------------  -------------------  ------
+Add book                     vector + hash map          O(1) average         O(1)
+Search by BookID             hash table                 O(1) average         O(1)
+Search by Title / Author     sort keys + binary search  O(n log n + m)       O(n)
+Borrow / return              hash lookups + queue       O(1) average         O(1)
+Duplicate-request check      scan of a queue            O(k)                 O(k)
+Add history record           linked list (tail ptr)     O(1)                 O(1)
+Display history              linked list traversal      O(n)                 O(1)
+Add category / link          adjacency list             O(1) / O(degree)     O(1)
+BFS traversal                queue                      O(V + E)             O(V)
+DFS traversal                recursion                  O(V + E)             O(V)
+Sort by Year                 QuickSort                  O(n log n) avg,      O(log n)
+                                                        O(n^2) worst
+Sort by Title                MergeSort                  O(n log n)           O(n)
+Sort by Author               HeapSort                   O(n log n)           O(1)
+Huffman encode               min-heap + tree            O(L + D log D)       O(D + L)
+Huffman decode               tree walk                  O(bits)              O(L)
+=====================================================================
